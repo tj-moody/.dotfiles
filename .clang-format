@@ -36,6 +36,7 @@ BinPackParameters: false
 BitFieldColonSpacing: Both
 BracedInitializerIndentWidth: 4
 BreakAfterAttributes: Leave
+BreakAfterReturnType: None
 BreakArrays: false
 BreakBeforeBinaryOperators: All
 BreakBeforeBraces: Attach
@@ -78,7 +79,7 @@ PPIndentWidth: -1
 PackConstructorInitializers: NextLine
 
 # From LLVM style
-PenaltyBreakAssignment: 2
+PenaltyBreakAssignment: 10000
 PenaltyBreakBeforeFirstCallParameter: 19
 PenaltyBreakComment: 300
 PenaltyBreakFirstLessLess: 120
