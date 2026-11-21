@@ -69,7 +69,8 @@ o.listchars = {
     tab = "▸ ",
 }
 o.list = true
-o.foldcolumn = "3"
+o.foldcolumn = "0"
+o.signcolumn = "yes:1"
 o.numberwidth = 3
 o.signcolumn = "yes:1"
 o.number = true
@@ -109,6 +110,7 @@ o.tabline = " "
 o.splitkeep = "topline"
 o.guicursor = "n-v-c-sm:block,i-ci-ve:ver25,t-r-cr-o:hor20"
 o.winborder = "rounded"
+o.swapfile = false
 
 vim.g.bufferline_show_all = true
 vim.g.lualine_verbose = false
