@@ -1,0 +1,377 @@
+;;
+;; agent-sandbox.sb — macOS Seatbelt profile for sandboxing AI agents
+;;
+;; Provides a Docker-like isolation boundary using Apple's native sandbox:
+;;   • Full read/write to a single workspace directory
+;;   • Read/write to a scratch/tmp area
+;;   • Read-only access to system binaries, frameworks, and dev tools
+;;   • Localhost-only network (dev servers, databases — no external access)
+;;   • Blocks common credential stores (SSH keys, cloud creds, keychains, browser data)
+;;   • Allows agent config and state, which may include agent login data
+;;   • NO access to personal files (Desktop, Documents, Photos, Mail, etc.)
+;;   • Process execution allowed (compilers, interpreters, build tools)
+;;
+;; Usage:
+;;   sandbox-exec -f agent-sandbox.sb -D WORKSPACE=/path/to/project \
+;;                -D SCRATCH=/tmp/agent-scratch \
+;;                -D HOME_DIR=/Users/you \
+;;                /bin/zsh
+;;
+;; Parameters (passed via -D):
+;;   WORKSPACE  — the project directory the agent can read/write
+;;   SCRATCH    — a temp directory for intermediate files (default: /tmp/agent)
+;;   HOME_DIR   — the user's home directory (for resolving tool configs)
+;;   AGENT_DATA — optional additional agent data dir
+;;
+
+(version 1)
+
+;; ============================================================================
+;; DEFAULT: DENY EVERYTHING
+;; ============================================================================
+;; Start from zero trust. Everything below is an explicit allowance.
+(deny default)
+
+;; Log denials to system log for debugging (remove for production)
+;; Use: log show --predicate 'eventMessage contains "Sandbox"' --last 5m
+(debug deny)
+
+
+;; ============================================================================
+;; PROCESS LIFECYCLE
+;; ============================================================================
+;; Allow forking, exec, and signal handling — needed for shells, compilers,
+;; build tools, and anything that spawns child processes.
+(allow process-exec)
+(allow process-fork)
+(allow signal (target self))
+(allow sysctl-read)
+
+;; Allow syscalls needed for confstr() — used by Python, Ruby, and many tools
+;; to discover DARWIN_USER_TEMP_DIR, DARWIN_USER_CACHE_DIR, etc.
+(allow syscall-unix)
+
+
+;; ============================================================================
+;; WORKSPACE — full read/write
+;; ============================================================================
+;; The agent's project directory.
+(allow file-read* file-write*
+    (subpath (param "WORKSPACE")))
+
+
+;; ============================================================================
+;; SCRATCH / TEMP — full read/write
+;; ============================================================================
+;; A dedicated scratch area for temp files, build artifacts, caches.
+(allow file-read* file-write*
+    (subpath (param "SCRATCH")))
+
+;; Standard /tmp — many tools require this
+(allow file-read* file-write*
+    (subpath "/tmp")
+    (subpath "/private/tmp"))
+
+
+;; ============================================================================
+;; AGENT CONFIG AND STATE — full read/write
+;; ============================================================================
+;; The CLIs store settings, sessions, logs, and sometimes credentials here.
+(allow file-read* file-write*
+    (subpath (string-append (param "HOME_DIR") "/.codex"))
+    (subpath (string-append (param "HOME_DIR") "/.claude"))
+    (literal (string-append (param "HOME_DIR") "/.claude.json"))
+    (subpath (string-append (param "HOME_DIR") "/.gemini/antigravity-cli"))
+    (subpath (string-append (param "HOME_DIR") "/.gemini/config")))
+
+;; Optional additional state directory for other agents or custom locations.
+(if (param "AGENT_DATA")
+    (allow file-read* file-write*
+        (subpath (param "AGENT_DATA"))))
+
+
+;; ============================================================================
+;; SYSTEM — read-only access to OS, frameworks, and standard tools
+;; ============================================================================
+;; The agent can read (but never write) system files.
+
+;; macOS system frameworks and libraries
+(allow file-read*
+    (subpath "/System")
+    (subpath "/Library/Apple")
+    (subpath "/usr/lib")
+    (subpath "/usr/share"))
+
+;; Allow mapping/executing system libraries and frameworks
+(allow file-map-executable
+    (subpath "/System/Library/Frameworks")
+    (subpath "/System/Library/PrivateFrameworks")
+    (subpath "/Library/Apple/System/Library/Frameworks")
+    (subpath "/Library/Apple/usr/lib")
+    (subpath "/usr/lib"))
+
+;; System binaries (ls, grep, find, git, etc.)
+(allow file-read*
+    (subpath "/usr/bin")
+    (subpath "/usr/sbin")
+    (subpath "/bin")
+    (subpath "/sbin"))
+
+;; Allow executing system binaries
+(allow file-map-executable
+    (subpath "/usr/bin")
+    (subpath "/usr/sbin")
+    (subpath "/bin")
+    (subpath "/sbin"))
+
+;; Symlink resolution for standard paths
+(allow file-read-metadata
+    (literal "/etc")
+    (literal "/tmp")
+    (literal "/var")
+    (literal "/private")
+    (literal "/private/var")
+    (literal "/private/etc/localtime")
+    (literal "/"))
+
+;; Root directory (every process needs this)
+(allow file-read*
+    (literal "/"))
+
+;; System configuration (SSL certs, resolver, hosts, passwd, etc.)
+;; Many tools (curl, python, git, openssl) need /private/etc to function.
+(allow file-read*
+    (subpath "/private/etc")
+    (subpath "/private/var/select"))
+
+;; Timezone, locale, and character encoding
+(allow file-read*
+    (subpath "/private/var/db/timezone")
+    (subpath "/usr/share/zoneinfo")
+    (literal (string-append (param "HOME_DIR") "/.CFUserTextEncoding")))
+
+;; Darwin per-user temp/cache directories (confstr _CS_DARWIN_USER_TEMP_DIR, etc.)
+;; Many tools use confstr() to find the user's temp dir under /var/folders/
+;; The parent dirs need read-metadata for path traversal.
+(allow file-read-metadata
+    (literal "/private/var/folders")
+    (regex #"^/private/var/folders/[^/]+$")
+    (regex #"^/private/var/folders/[^/]+/[^/]+$"))
+(allow file-read* file-write*
+    (regex #"^/private/var/folders/[^/]+/[^/]+/[CT]/")
+    (regex #"^/private/var/folders/[^/]+/[^/]+/[CT]$"))
+
+;; ============================================================================
+;; DEVELOPER TOOLS — read-only access to compilers, runtimes, package managers
+;; ============================================================================
+;; Homebrew (Apple Silicon and Intel paths)
+(allow file-read*
+    (subpath "/opt/homebrew")
+    (subpath "/usr/local"))
+(allow file-map-executable
+    (subpath "/opt/homebrew/lib")
+    (subpath "/opt/homebrew/Cellar")
+    (subpath "/usr/local/lib")
+    (subpath "/usr/local/Cellar"))
+
+;; Xcode command-line tools
+(allow file-read*
+    (subpath "/Library/Developer/CommandLineTools"))
+(allow file-map-executable
+    (subpath "/Library/Developer/CommandLineTools/usr/lib"))
+
+;; Xcode.app (if installed)
+(allow file-read*
+    (subpath "/Applications/Xcode.app"))
+(allow file-map-executable
+    (subpath "/Applications/Xcode.app/Contents/Developer/usr/lib")
+    (subpath "/Applications/Xcode.app/Contents/Developer/Toolchains"))
+
+;; User-installed runtimes and version managers (read-only)
+;; Covers: nvm, pyenv, rbenv, rustup, go, sdkman, mise, asdf, etc.
+(allow file-read*
+    (subpath (string-append (param "HOME_DIR") "/.nvm"))
+    (subpath (string-append (param "HOME_DIR") "/.pyenv"))
+    (subpath (string-append (param "HOME_DIR") "/.rbenv"))
+    (subpath (string-append (param "HOME_DIR") "/.rustup"))
+    (subpath (string-append (param "HOME_DIR") "/.cargo"))
+    (subpath (string-append (param "HOME_DIR") "/.go"))
+    (subpath (string-append (param "HOME_DIR") "/.local"))
+    (subpath (string-append (param "HOME_DIR") "/.sdkman"))
+    (subpath (string-append (param "HOME_DIR") "/.mise"))
+    (subpath (string-append (param "HOME_DIR") "/.asdf"))
+    (subpath (string-append (param "HOME_DIR") "/.bun"))
+    (subpath (string-append (param "HOME_DIR") "/.deno")))
+(allow file-map-executable
+    (subpath (string-append (param "HOME_DIR") "/.nvm"))
+    (subpath (string-append (param "HOME_DIR") "/.pyenv"))
+    (subpath (string-append (param "HOME_DIR") "/.rbenv"))
+    (subpath (string-append (param "HOME_DIR") "/.rustup"))
+    (subpath (string-append (param "HOME_DIR") "/.cargo"))
+    (subpath (string-append (param "HOME_DIR") "/.go"))
+    (subpath (string-append (param "HOME_DIR") "/.local"))
+    (subpath (string-append (param "HOME_DIR") "/.sdkman"))
+    (subpath (string-append (param "HOME_DIR") "/.mise"))
+    (subpath (string-append (param "HOME_DIR") "/.asdf"))
+    (subpath (string-append (param "HOME_DIR") "/.bun"))
+    (subpath (string-append (param "HOME_DIR") "/.deno")))
+
+
+;; ============================================================================
+;; SHELL & TOOL CONFIGURATION — read-only
+;; ============================================================================
+;; The agent can read dotfiles for tool behavior (git config, shell rc, etc.)
+;; but CANNOT write to them.
+(allow file-read*
+    (literal (string-append (param "HOME_DIR") "/.zshrc"))
+    (literal (string-append (param "HOME_DIR") "/.zshenv"))
+    (literal (string-append (param "HOME_DIR") "/.zprofile"))
+    (literal (string-append (param "HOME_DIR") "/.bashrc"))
+    (literal (string-append (param "HOME_DIR") "/.bash_profile"))
+    (literal (string-append (param "HOME_DIR") "/.profile"))
+    (literal (string-append (param "HOME_DIR") "/.inputrc"))
+    (literal (string-append (param "HOME_DIR") "/.gitconfig"))
+    (literal (string-append (param "HOME_DIR") "/.gitignore_global"))
+    (subpath (string-append (param "HOME_DIR") "/.config/git"))
+    (literal (string-append (param "HOME_DIR") "/.npmrc"))
+    (literal (string-append (param "HOME_DIR") "/.yarnrc"))
+    (literal (string-append (param "HOME_DIR") "/.editorconfig"))
+    (literal (string-append (param "HOME_DIR") "/.tool-versions"))
+    (subpath (string-append (param "HOME_DIR") "/.config/mise")))
+
+
+;; ============================================================================
+;; CACHES — read/write for build performance
+;; ============================================================================
+;; Without cache access, every build starts cold. These are safe to allow
+;; because they contain only derived/reproducible data.
+;; Scoped to specific tool caches rather than all of ~/Library/Caches.
+(allow file-read* file-write*
+    (subpath (string-append (param "HOME_DIR") "/.cache"))
+    (subpath (string-append (param "HOME_DIR") "/.npm"))
+    (subpath (string-append (param "HOME_DIR") "/.yarn"))
+    (subpath (string-append (param "HOME_DIR") "/.pnpm-store"))
+    (subpath (string-append (param "HOME_DIR") "/.gradle/caches"))
+    (subpath (string-append (param "HOME_DIR") "/.m2/repository"))
+    (subpath (string-append (param "HOME_DIR") "/.cargo/registry"))
+    (subpath (string-append (param "HOME_DIR") "/Library/Caches/Homebrew"))
+    (subpath (string-append (param "HOME_DIR") "/Library/Caches/pip"))
+    (subpath (string-append (param "HOME_DIR") "/Library/Caches/go-build")))
+
+
+;; ============================================================================
+;; IPC — minimal inter-process communication
+;; ============================================================================
+;; Allow Mach IPC needed for basic system services (syslog, notifications).
+;; This is the minimum set for most command-line tools to function.
+(allow mach-lookup
+    (global-name "com.apple.system.logger")
+    (global-name "com.apple.system.notification_center")
+    (global-name "com.apple.CoreServices.coreservicesd")
+    (global-name "com.apple.SecurityServer")
+    (global-name "com.apple.lsd.mapdb")
+    (global-name "com.apple.coreservices.launchservicesd")
+    (global-name "com.apple.cfprefsd.daemon")
+    (global-name "com.apple.cfprefsd.agent"))
+
+;; POSIX shared memory for libnotify
+(allow ipc-posix-shm
+    (ipc-posix-name "apple.shm.notification_center"))
+
+;; Allow pseudoterminals (needed for shell, compilers, interactive tools)
+(allow file-read* file-write*
+    (subpath "/dev/fd")
+    (literal "/dev/null")
+    (literal "/dev/zero")
+    (literal "/dev/random")
+    (literal "/dev/urandom")
+    (literal "/dev/dtracehelper")
+    (regex #"^/dev/ttys[0-9]+$")
+    (regex #"^/dev/ptmx$")
+    (regex #"^/dev/pty[a-z][0-9a-f]$"))
+
+;; Allow PTY operations
+(allow file-ioctl
+    (regex #"^/dev/ttys[0-9]+$")
+    (literal "/dev/ptmx"))
+
+
+;; ============================================================================
+;; NETWORK — LOCALHOST ONLY
+;; ============================================================================
+;; Allow connections to 127.0.0.1 / ::1 so the agent can talk to local
+;; dev servers, databases, Docker containers, etc. All external traffic
+;; is blocked — the agent cannot exfiltrate data over the internet.
+
+;; Allow creating sockets and binding to localhost
+(allow network-outbound
+    (literal "localhost:*")
+    (remote ip "localhost:*"))
+(allow network-inbound
+    (local ip "localhost:*"))
+(allow network-bind
+    (local ip "localhost:*"))
+
+;; Allow Unix domain sockets (used by Docker, postgres, redis, etc.)
+(allow network-outbound
+    (regex #"^/"))
+(allow network-inbound
+    (local unix-socket))
+(allow network-bind
+    (local unix-socket))
+
+;; Deny everything else — no DNS to external hosts, no external connections
+(deny network-outbound (remote ip "*:*"))
+(deny network-inbound (remote ip "*:*"))
+
+
+;; ============================================================================
+;; SECRETS & SENSITIVE DATA — EXPLICITLY DENIED
+;; ============================================================================
+;; Belt-and-suspenders: even though (deny default) covers these,
+;; explicit denials make the policy self-documenting and survive
+;; accidental (allow file-read*) additions above.
+
+;; SSH keys and config
+(deny file-read* file-write*
+    (subpath (string-append (param "HOME_DIR") "/.ssh")))
+
+;; GPG keys
+(deny file-read* file-write*
+    (subpath (string-append (param "HOME_DIR") "/.gnupg")))
+
+;; Cloud provider credentials
+(deny file-read* file-write*
+    (subpath (string-append (param "HOME_DIR") "/.aws"))
+    (subpath (string-append (param "HOME_DIR") "/.azure"))
+    (subpath (string-append (param "HOME_DIR") "/.config/gcloud"))
+    (literal (string-append (param "HOME_DIR") "/.config/gh/hosts.yml"))
+    (subpath (string-append (param "HOME_DIR") "/.docker")))
+
+;; macOS Keychain
+(deny file-read* file-write*
+    (subpath (string-append (param "HOME_DIR") "/Library/Keychains")))
+
+;; Browser data (cookies, passwords, history)
+(deny file-read* file-write*
+    (subpath (string-append (param "HOME_DIR") "/Library/Application Support/Google/Chrome"))
+    (subpath (string-append (param "HOME_DIR") "/Library/Application Support/Firefox"))
+    (subpath (string-append (param "HOME_DIR") "/Library/Safari")))
+
+;; Personal files
+(deny file-read* file-write*
+    (subpath (string-append (param "HOME_DIR") "/Desktop"))
+    (subpath (string-append (param "HOME_DIR") "/Documents"))
+    (subpath (string-append (param "HOME_DIR") "/Downloads"))
+    (subpath (string-append (param "HOME_DIR") "/Pictures"))
+    (subpath (string-append (param "HOME_DIR") "/Movies"))
+    (subpath (string-append (param "HOME_DIR") "/Music"))
+    (subpath (string-append (param "HOME_DIR") "/Library/Mail"))
+    (subpath (string-append (param "HOME_DIR") "/Library/Messages")))
+
+;; Shell history (could contain secrets typed in terminal)
+(deny file-read* file-write*
+    (literal (string-append (param "HOME_DIR") "/.zsh_history"))
+    (literal (string-append (param "HOME_DIR") "/.bash_history"))
+    (literal (string-append (param "HOME_DIR") "/.node_repl_history"))
+    (literal (string-append (param "HOME_DIR") "/.python_history")))

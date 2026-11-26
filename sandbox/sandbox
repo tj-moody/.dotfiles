@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+#
+# sandbox — Launch a command inside the macOS sandbox
+#
+# Usage:
+#   sandbox [-d DIR | --directory DIR] [--] [command...]
+#
+# Examples:
+#   sandbox                               # sandboxed shell in the current directory
+#   sandbox make build                    # sandboxed build in the current directory
+#   sandbox -d ~/projects/myapp python test.py
+#
+# Environment variables (optional):
+#   AGENT_SCRATCH   — scratch dir (default: /tmp/agent-scratch)
+#   AGENT_DATA_DIR  — agent state dir (default: empty / unused)
+#
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROFILE="${SCRIPT_DIR}/agent-sandbox.sb"
+
+usage() {
+    echo "Usage: sandbox [-d DIR | --directory DIR] [--] [command...]"
+    echo "Defaults to the current directory and opens a login shell if no command is given."
+}
+
+directory=.
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -d|--directory)
+            if [[ $# -lt 2 || -z $2 ]]; then
+                echo "sandbox: $1 requires a directory" >&2
+                usage >&2
+                exit 1
+            fi
+            directory="$2"
+            shift 2
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --)
+            shift
+            break
+            ;;
+        -*)
+            echo "sandbox: unknown option: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+CDPATH=$(cd -P -- "$directory")
+WORKSPACE="$PWD"
+
+SCRATCH="${AGENT_SCRATCH:-/tmp/agent-scratch}"
+AGENT_DATA="${AGENT_DATA_DIR:-}"
+
+mkdir -p "${SCRATCH}"
+
+SANDBOX_ARGS=(
+    -f "${PROFILE}"
+    -D "WORKSPACE=${WORKSPACE}"
+    -D "SCRATCH=${SCRATCH}"
+    -D "HOME_DIR=${HOME}"
+)
+
+if [[ -n "${AGENT_DATA}" ]]; then
+    SANDBOX_ARGS+=(-D "AGENT_DATA=${AGENT_DATA}")
+fi
+
+if [[ $# -eq 0 ]]; then
+    set -- /bin/zsh -l
+fi
+
+COLOR="\x1b[1;44m\x1b[38;5;16m"
+RESET="\x1b[0m"
+
+echo -e "$COLOR * $RESET Workspace: ${WORKSPACE}"
+echo "    Scratch:   ${SCRATCH}"
+echo "    Command:   $*"
+echo ""
+
+exec sandbox-exec "${SANDBOX_ARGS[@]}" "$@"
