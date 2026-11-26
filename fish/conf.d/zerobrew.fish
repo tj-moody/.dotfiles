@@ -40,6 +40,9 @@ end
 if not contains -- "$ZEROBREW_BIN" $PATH
     set -gx PATH "$ZEROBREW_BIN" $PATH
 end
+if not contains -- "$ZEROBREW_PREFIX/sbin" $PATH
+    set -gx PATH "$ZEROBREW_PREFIX/sbin" $PATH
+end
 if not contains -- "$ZEROBREW_PREFIX/bin" $PATH
     set -gx PATH "$ZEROBREW_PREFIX/bin" $PATH
 end
