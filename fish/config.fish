@@ -59,7 +59,7 @@ if status is-interactive
     set -gx TERM wezterm
 
     # Aliases
-    alias nv       "$HOME/.local/share/bob/nvim-bin/nvim"
+    alias e        "$HOME/.local/share/bob/nvim-bin/nvim"
     alias nvupdate "$HOME/.dotfiles/bash/nvu.bash"
     alias src      "source ~/.config/fish/config.fish"
     alias lg       "lazygit"
