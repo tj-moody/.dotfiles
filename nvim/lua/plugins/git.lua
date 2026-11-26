@@ -38,7 +38,7 @@ M.spec = {
                 "<leader>gh",
                 function()
                     if next(require("diffview.lib").views) == nil then
-                        vim.cmd("DiffviewFileHistory")
+                        vim.cmd("DiffviewFileHistory %")
                     else
                         vim.cmd("DiffviewClose")
                     end
