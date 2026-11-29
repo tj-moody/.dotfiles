@@ -80,6 +80,7 @@
 ;; The CLIs store settings, sessions, logs, and sometimes credentials here.
 (allow file-read* file-write*
     (subpath (string-append (param "HOME_DIR") "/.codex"))
+    (subpath (string-append (param "HOME_DIR") "/.pi"))
     (subpath (string-append (param "HOME_DIR") "/.claude"))
     (literal (string-append (param "HOME_DIR") "/.claude.json"))
     (subpath (string-append (param "HOME_DIR") "/.gemini/antigravity-cli"))
@@ -131,8 +132,10 @@
     (subpath "/bin")
     (subpath "/sbin"))
 
-;; Symlink resolution for standard paths
+;; Symlink resolution for standard paths and home-directory tools (e.g. Pi).
 (allow file-read-metadata
+    (literal "/Users")
+    (literal (param "HOME_DIR"))
     (literal "/etc")
     (literal "/tmp")
     (literal "/var")
@@ -171,11 +174,14 @@
 ;; ============================================================================
 ;; DEVELOPER TOOLS — read-only access to compilers, runtimes, package managers
 ;; ============================================================================
-;; Homebrew (Apple Silicon and Intel paths)
+;; Homebrew (Apple Silicon and Intel paths) and Zerobrew
 (allow file-read*
+    (subpath "/opt/zerobrew")
     (subpath "/opt/homebrew")
     (subpath "/usr/local"))
 (allow file-map-executable
+    (subpath "/opt/zerobrew/lib")
+    (subpath "/opt/zerobrew/Cellar")
     (subpath "/opt/homebrew/lib")
     (subpath "/opt/homebrew/Cellar")
     (subpath "/usr/local/lib")
