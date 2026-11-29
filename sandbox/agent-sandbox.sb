@@ -5,8 +5,9 @@
 ;;   • Full read/write to a single workspace directory
 ;;   • Read/write to a scratch/tmp area
 ;;   • Read-only access to system binaries, frameworks, and dev tools
-;;   • Localhost-only network (dev servers, databases — no external access)
-;;   • Blocks common credential stores (SSH keys, cloud creds, keychains, browser data)
+;;   • Outbound network access with local listeners
+;;   • Access to the macOS login Keychain
+;;   • Blocks other common credential stores (SSH keys, cloud creds, browser data)
 ;;   • Allows agent config and state, which may include agent login data
 ;;   • NO access to personal files (Desktop, Documents, Photos, Mail, etc.)
 ;;   • Process execution allowed (compilers, interpreters, build tools)
@@ -88,6 +89,12 @@
 (if (param "AGENT_DATA")
     (allow file-read* file-write*
         (subpath (param "AGENT_DATA"))))
+
+;; Agents such as agy reuse saved logins through the macOS Keychain services.
+(allow file-read*
+    (subpath (string-append (param "HOME_DIR") "/Library/Keychains")))
+(deny file-write*
+    (subpath (string-append (param "HOME_DIR") "/Library/Keychains")))
 
 
 ;; ============================================================================
@@ -269,6 +276,9 @@
     (global-name "com.apple.system.notification_center")
     (global-name "com.apple.CoreServices.coreservicesd")
     (global-name "com.apple.SecurityServer")
+    (global-name "com.apple.securityd.xpc")
+    (global-name "com.apple.trustd")
+    (global-name "com.apple.trustd.agent")
     (global-name "com.apple.lsd.mapdb")
     (global-name "com.apple.coreservices.launchservicesd")
     (global-name "com.apple.cfprefsd.daemon")
@@ -297,16 +307,14 @@
 
 
 ;; ============================================================================
-;; NETWORK — LOCALHOST ONLY
+;; NETWORK — OUTBOUND ACCESS, LOCAL LISTENERS
 ;; ============================================================================
-;; Allow connections to 127.0.0.1 / ::1 so the agent can talk to local
-;; dev servers, databases, Docker containers, etc. All external traffic
-;; is blocked — the agent cannot exfiltrate data over the internet.
-
-;; Allow creating sockets and binding to localhost
+;; Allow outbound connections over IPv4 and IPv6.
 (allow network-outbound
     (literal "localhost:*")
-    (remote ip "localhost:*"))
+    (remote ip "*:*"))
+
+;; Allow listening on localhost for dev servers and OAuth callbacks.
 (allow network-inbound
     (local ip "localhost:*"))
 (allow network-bind
@@ -320,8 +328,6 @@
 (allow network-bind
     (local unix-socket))
 
-;; Deny everything else — no DNS to external hosts, no external connections
-(deny network-outbound (remote ip "*:*"))
 (deny network-inbound (remote ip "*:*"))
 
 
@@ -347,10 +353,6 @@
     (subpath (string-append (param "HOME_DIR") "/.config/gcloud"))
     (literal (string-append (param "HOME_DIR") "/.config/gh/hosts.yml"))
     (subpath (string-append (param "HOME_DIR") "/.docker")))
-
-;; macOS Keychain
-(deny file-read* file-write*
-    (subpath (string-append (param "HOME_DIR") "/Library/Keychains")))
 
 ;; Browser data (cookies, passwords, history)
 (deny file-read* file-write*
